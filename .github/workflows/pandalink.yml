@@ -12,7 +12,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chen1203260599-web/CarWithin-ci2
-          ref: pandalink-b33
+          ref: main
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
 
       - name: 注入 MFi 配件身份（Secrets）
