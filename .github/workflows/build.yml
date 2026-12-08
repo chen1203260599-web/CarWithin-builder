@@ -1,0 +1,58 @@
+name: build33-nolicense
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: 检出私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: chen1203260599-web/CarWithin-ci2
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+      - name: 注入 MFi 配件身份（Secrets）
+        run: |
+          set -e
+          mkdir -p b39src/App/BundledIdentity
+          printf '%s' "${{ secrets.MFI_CERT_P7B_B64 }}" | base64 --decode > b39src/App/BundledIdentity/certificate.p7b
+          printf '%s' "${{ secrets.MFI_LEAF_CER_B64 }}" | base64 --decode > b39src/App/BundledIdentity/leaf.cer
+          printf '%s' "${{ secrets.MFI_PRIVATE_X963_B64 }}" | base64 --decode > b39src/App/BundledIdentity/private.x963
+          ls -l b39src/App/BundledIdentity
+
+      - name: 生成工程
+        run: cd b39src && python3 Tools/generate_project.py
+
+      - name: 编译
+        run: |
+          set -o pipefail
+          xcodebuild -project b39src/TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath buildNoLic \
+            PRODUCT_BUNDLE_IDENTIFIER=com.chen1203260599.CarWithinPanda \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" build -quiet
+
+      - name: 打包 IPA
+        run: |
+          set -e
+          APP=buildNoLic/Build/Products/Release-iphoneos/TDSCarKit.app
+          test -d "$APP"
+          lipo -info "$APP/TDSCarKit"
+          HITS=$(strings -a "$APP/TDSCarKit" | grep -E "CW1-|NN1-|输入激活码|需要先激活|niuniuActivationCode" || true)
+          if [ -n "$HITS" ]; then echo "$HITS" | head -20; echo "::error::二进制里仍有授权字符串"; exit 1; fi
+          rm -rf dist/Payload && mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          rm -rf dist/Payload/TDSCarKit.app/_CodeSignature dist/Payload/TDSCarKit.app/embedded.mobileprovision || true
+          codesign --force --sign - --entitlements b39src/Tools/TDSWiFi.entitlements \
+            --identifier com.chen1203260599.CarWithinPanda dist/Payload/TDSCarKit.app || codesign --force --sign - --identifier com.chen1203260599.CarWithinPanda dist/Payload/TDSCarKit.app
+          (cd dist && zip -qry ../CarWithin-1.0.7-33-nolicense.ipa Payload)
+          shasum -a 256 CarWithin-1.0.7-33-nolicense.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin33NoLicense
+          path: CarWithin-1.0.7-33-nolicense.ipa
