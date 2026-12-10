@@ -1,0 +1,60 @@
+name: niuniu-v62
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: 检出私有源码（v62 分支）
+        uses: actions/checkout@v4
+        with:
+          repository: chen1203260599-web/CarWithin-ci2
+          ref: v62
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+      - name: 注入 MFi 配件身份（Secrets）
+        run: |
+          mkdir -p b33src/App/BundledIdentity
+          if [ -n "${{ secrets.MFI_CERT_P7B_B64 }}" ]; then
+            printf '%s' "${{ secrets.MFI_CERT_P7B_B64 }}" | base64 --decode > b33src/App/BundledIdentity/certificate.p7b
+            printf '%s' "${{ secrets.MFI_LEAF_CER_B64 }}" | base64 --decode > b33src/App/BundledIdentity/leaf.cer
+            printf '%s' "${{ secrets.MFI_PRIVATE_X963_B64 }}" | base64 --decode > b33src/App/BundledIdentity/private.x963
+          fi
+          ls -l b33src/App/BundledIdentity
+
+      - name: 生成工程
+        run: cd b33src && python3 Tools/generate_project.py
+
+      - name: 编译
+        run: |
+          set -o pipefail
+          xcodebuild -project b33src/TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath buildV62 \
+            PRODUCT_BUNDLE_IDENTIFIER=com.chen1203260599.CarWithinPanda \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" build -quiet
+
+      - name: 打包 IPA（strip 后签名）
+        run: |
+          set -e
+          APP=buildV62/Build/Products/Release-iphoneos/TDSCarKit.app
+          test -d "$APP"
+          rm -rf dist/Payload && mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          rm -rf dist/Payload/TDSCarKit.app/_CodeSignature dist/Payload/TDSCarKit.app/embedded.mobileprovision || true
+          strip -x -S dist/Payload/TDSCarKit.app/TDSCarKit
+          codesign --force --sign - --entitlements b33src/Tools/TDSWiFi.entitlements \
+            --identifier com.chen1203260599.CarWithinPanda dist/Payload/TDSCarKit.app || \
+          codesign --force --sign - --identifier com.chen1203260599.CarWithinPanda dist/Payload/TDSCarKit.app
+          du -sh dist/Payload/TDSCarKit.app
+          (cd dist && zip -qry ../牛牛助手-1.0.8-v62.ipa Payload)
+          ls -lh 牛牛助手-1.0.8-v62.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: niuniu-v62
+          path: 牛牛助手-1.0.8-v62.ipa
